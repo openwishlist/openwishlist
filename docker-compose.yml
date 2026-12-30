@@ -13,6 +13,7 @@ services:
       CREATE_INIT_ADMIN: ${CREATE_INIT_ADMIN:-true} # Set to false to disable initial administrator creation
       ENABLE_SIGNUP: ${ENABLE_SIGNUP:-false} # Set to true to enable public account signup
       SECRET_KEY: ${SECRET_KEY} # Set this to a random string for security purposes - You can generate one with `openssl rand -hex 32`
+      SEARXNG_INSTANCE_URL: ${SEARXNG_INSTANCE_URL:-} # Optional SearXNG URL used by product-name search
       # Comma-separated CIDRs of the reverse proxy networks directly in front of this container.
       # Also set DRF_NUM_PROXIES to the number of trusted proxy hops seen by Django.
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1}
