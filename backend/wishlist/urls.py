@@ -1,6 +1,9 @@
 from django.urls import path
 
 from .views import (
+    AdminListView,
+    AdminListWebhookDetailView,
+    AdminListWebhookListView,
     ListDetailView,
     ListItemDetailView,
     ListItemHistoryView,
@@ -16,6 +19,9 @@ urlpatterns = [
     path("lists/<uuid:list_uuid>/items/<uuid:item_uuid>/", ListItemDetailView.as_view(), name="list-item-detail"),
     path("lists/<uuid:list_uuid>/items/<uuid:item_uuid>/history/", ListItemHistoryView.as_view(), name="list-item-history"),
     path("products/search/", ProductSearchView.as_view(), name="product-search"),
+    path("admin/lists/", AdminListView.as_view(), name="admin-list-list"),
+    path("admin/lists/<uuid:list_uuid>/webhooks/", AdminListWebhookListView.as_view(), name="admin-list-webhook-list"),
+    path("admin/lists/<uuid:list_uuid>/webhooks/<uuid:webhook_uuid>/", AdminListWebhookDetailView.as_view(), name="admin-list-webhook-detail"),
     # Keep the original API paths working for existing clients.
     path("wishlists/", ListListView.as_view(), name="wishlist-list"),
     path("wishlists/<uuid:list_uuid>/", ListDetailView.as_view(), name="wishlist-detail"),

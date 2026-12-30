@@ -1,3 +1,4 @@
+import secrets
 from decimal import Decimal
 
 import requests
@@ -7,11 +8,17 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from article_fetching.main import ArticleFetchError, ArticleFetcher
+from article_fetching.main import ArticleFetcher, ArticleFetchError
 from web_search.main import WebSearch
 
-from .models import List, ListItem, ListItemHistory, ListMembership
-from .serializers import ListItemHistorySerializer, ListItemSerializer, ListSerializer
+from .models import List, ListItem, ListItemHistory, ListMembership, ListWebhook
+from .notification_dispatch import dispatch_list_event
+from .serializers import (
+    ListItemHistorySerializer,
+    ListItemSerializer,
+    ListSerializer,
+    ListWebhookSerializer,
+)
 
 
 def accessible_lists(user):
@@ -70,9 +77,24 @@ class ListDetailView(APIView):
         membership = membership_for(request.user, user_list)
         if not membership or not membership.can_manage():
             return Response({"detail": "Only list owners can change list settings."}, status=status.HTTP_403_FORBIDDEN)
+        previous = {"name": user_list.name, "description": user_list.description}
         serializer = ListSerializer(user_list, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        user_list = serializer.save()
+        changed = {
+            field: {"from": previous[field], "to": getattr(user_list, field)}
+            for field in previous
+            if previous[field] != getattr(user_list, field)
+        }
+        if changed:
+            dispatch_list_event(
+                user_list,
+                event="list_edited",
+                title=f"List updated: {user_list.name}",
+                message=f"{request.user.name} updated this list.",
+                link="/app/lists",
+                metadata={"changes": changed, "actor": request.user.name},
+            )
         return Response(serializer.data)
 
     def delete(self, request, list_uuid):
@@ -134,6 +156,19 @@ class ListItemListView(APIView):
                 currency=item.currency,
                 in_stock=item.in_stock,
             )
+        dispatch_list_event(
+            user_list,
+            event="item_added",
+            title=f"Product added: {item.title}",
+            message=f"{request.user.name} added an item to {user_list.name}.",
+            link=f"/app/lists/{user_list.uuid}/items/{item.uuid}",
+            metadata={
+                "item_uuid": str(item.uuid),
+                "title": item.title,
+                "url": item.url,
+                "actor": request.user.name,
+            },
+        )
         return Response(ListItemSerializer(item).data, status=status.HTTP_201_CREATED)
 
 
@@ -157,9 +192,30 @@ class ListItemDetailView(APIView):
         membership = membership_for(request.user, item.list)
         if not membership or not membership.can_write():
             return Response({"detail": "You only have read access to this list."}, status=status.HTTP_403_FORBIDDEN)
+        tracked_fields = ("title", "url", "description", "notes", "image_url", "price", "currency", "in_stock", "priority", "status")
+        previous = {field: getattr(item, field) for field in tracked_fields}
         serializer = ListItemSerializer(item, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        item = serializer.save()
+        changed = {
+            field: {"from": previous[field], "to": getattr(item, field)}
+            for field in tracked_fields
+            if previous[field] != getattr(item, field)
+        }
+        if changed:
+            dispatch_list_event(
+                item.list,
+                event="item_edited",
+                title=f"Product updated: {item.title}",
+                message=f"{request.user.name} edited an item in {item.list.name}.",
+                link=f"/app/lists/{item.list.uuid}/items/{item.uuid}",
+                metadata={
+                    "item_uuid": str(item.uuid),
+                    "title": item.title,
+                    "changes": changed,
+                    "actor": request.user.name,
+                },
+            )
         return Response(serializer.data)
 
     def delete(self, request, list_uuid, item_uuid):
@@ -167,7 +223,21 @@ class ListItemDetailView(APIView):
         membership = membership_for(request.user, item.list)
         if not membership or not membership.can_write():
             return Response({"detail": "You only have read access to this list."}, status=status.HTTP_403_FORBIDDEN)
+        metadata = {
+            "item_uuid": str(item.uuid),
+            "title": item.title,
+            "url": item.url,
+            "actor": request.user.name,
+        }
         item.delete()
+        dispatch_list_event(
+            item.list,
+            event="item_removed",
+            title=f"Product removed: {metadata['title']}",
+            message=f"{request.user.name} removed an item from {item.list.name}.",
+            link="/app/lists",
+            metadata=metadata,
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -201,3 +271,54 @@ class ProductSearchView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response({"products": products})
+
+
+class AdminListView(APIView):
+    permission_classes = (permissions.IsAdminUser,)
+
+    def get(self, request):
+        return Response(ListSerializer(List.objects.all(), many=True).data)
+
+
+class AdminListWebhookListView(APIView):
+    permission_classes = (permissions.IsAdminUser,)
+
+    def get_list(self, list_uuid):
+        return get_object_or_404(List, uuid=list_uuid)
+
+    def get(self, request, list_uuid):
+        user_list = self.get_list(list_uuid)
+        return Response(ListWebhookSerializer(user_list.webhooks.all(), many=True).data)
+
+    def post(self, request, list_uuid):
+        user_list = self.get_list(list_uuid)
+        serializer = ListWebhookSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        webhook = serializer.save(
+            list=user_list,
+            created_by=request.user,
+            secret=secrets.token_urlsafe(32),
+        )
+        return Response(
+            {**ListWebhookSerializer(webhook).data, "secret": webhook.secret},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminListWebhookDetailView(APIView):
+    permission_classes = (permissions.IsAdminUser,)
+
+    def get_object(self, list_uuid, webhook_uuid):
+        return get_object_or_404(ListWebhook, list__uuid=list_uuid, uuid=webhook_uuid)
+
+    def patch(self, request, list_uuid, webhook_uuid):
+        webhook = self.get_object(list_uuid, webhook_uuid)
+        serializer = ListWebhookSerializer(webhook, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    def delete(self, request, list_uuid, webhook_uuid):
+        webhook = self.get_object(list_uuid, webhook_uuid)
+        webhook.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

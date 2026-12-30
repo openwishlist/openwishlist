@@ -2,9 +2,8 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from account_auth.services import create_notification
-
 from .models import ListItem, ListItemHistory
+from .notification_dispatch import dispatch_list_event
 
 
 def update_item_snapshot(item: ListItem, article) -> ListItemHistory | None:
@@ -31,29 +30,40 @@ def update_item_snapshot(item: ListItem, article) -> ListItemHistory | None:
             in_stock=new_in_stock,
         )
 
-        changes = []
         if price_changed:
-            changes.append(
-                f"Price changed from {old_price} {old_currency} to {new_price} {new_currency}."
+            dispatch_list_event(
+                item.list,
+                event="price_changes",
+                title=f"Price changed: {item.title}",
+                message=f"Price changed from {old_price} {old_currency} to {new_price} {new_currency}.",
+                link=f"/app/lists/{item.list.uuid}/items/{item.uuid}",
+                metadata={
+                    "item_uuid": str(item.uuid),
+                    "title": item.title,
+                    "old_price": str(old_price) if old_price is not None else None,
+                    "old_currency": old_currency,
+                    "price": str(new_price),
+                    "currency": new_currency,
+                },
+                source_key=f"price-change:{history.pk}",
             )
         if availability_changed:
             availability = "in stock" if new_in_stock else "out of stock"
             previous = "unknown" if old_in_stock is None else "in stock" if old_in_stock else "out of stock"
-            changes.append(f"Availability changed from {previous} to {availability}.")
-        for membership in item.list.memberships.select_related("user"):
-            create_notification(
-                membership.user,
-                kind="product_change",
-                title=f"Product update: {item.title}",
-                message=" ".join(changes),
-                link="/app/lists",
+            dispatch_list_event(
+                item.list,
+                event="availability_changes",
+                title=f"Availability changed: {item.title}",
+                message=f"Availability changed from {previous} to {availability}.",
+                link=f"/app/lists/{item.list.uuid}/items/{item.uuid}",
                 metadata={
                     "item_uuid": str(item.uuid),
-                    "list_uuid": str(item.list.uuid),
+                    "title": item.title,
+                    "previous": old_in_stock,
                     "price": str(new_price),
                     "currency": new_currency,
                     "in_stock": new_in_stock,
                 },
-                source_key=f"product-change:{history.pk}",
+                source_key=f"availability-change:{history.pk}",
             )
     return history

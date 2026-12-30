@@ -1,15 +1,24 @@
+import hashlib
+import hmac
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from account_auth.models import CustomUser, Notification
-from article_fetching.main import Article, ArticleFetchError, ArticleFetcher
+from account_auth.models import (
+    CustomUser,
+    InstanceNotificationSettings,
+    Notification,
+    NotificationPreference,
+)
+from article_fetching.main import Article, ArticleFetcher, ArticleFetchError
 from web_search.main import WebSearch
 
-from .models import List, ListItem, ListItemHistory, ListMembership
+from .models import List, ListItem, ListItemHistory, ListMembership, ListWebhook
+from .notification_dispatch import dispatch_list_event
 from .tracking import update_item_snapshot
+from .webhook_delivery import deliver_list_webhook
 
 
 class ProductApiTests(TestCase):
@@ -136,19 +145,96 @@ class ProductTrackingTests(TestCase):
         self.assertEqual(ListItemHistory.objects.count(), 1)
         self.assertEqual(self.item.price, Decimal("69.99"))
         self.assertIs(self.item.in_stock, False)
-        notification = Notification.objects.get(user=self.user, kind="product_change")
-        self.assertIn("Price changed", notification.message)
-        self.assertIn("Availability changed", notification.message)
+        price_notification = Notification.objects.get(user=self.user, kind="price_changes")
+        availability_notification = Notification.objects.get(user=self.user, kind="availability_changes")
+        self.assertIn("Price changed", price_notification.message)
+        self.assertIn("Availability changed", availability_notification.message)
 
         self.assertIsNone(update_item_snapshot(self.item, article))
         self.assertEqual(ListItemHistory.objects.count(), 1)
-        self.assertEqual(Notification.objects.count(), 1)
+        self.assertEqual(Notification.objects.count(), 2)
+
+    def test_user_preferences_filter_list_notifications(self):
+        NotificationPreference.objects.create(user=self.user, enabled_sources=["item_added"])
+
+        dispatch_list_event(
+            self.user_list,
+            event="item_edited",
+            title="Product updated",
+            metadata={"price": Decimal("12.50")},
+        )
+
+        self.assertFalse(Notification.objects.exists())
+
+    def test_instance_settings_filter_list_notifications(self):
+        settings_row = InstanceNotificationSettings.get_solo()
+        settings_row.enabled_sources = ["item_added"]
+        settings_row.save(update_fields=("enabled_sources",))
+
+        dispatch_list_event(
+            self.user_list,
+            event="item_edited",
+            title="Product updated",
+        )
+
+        self.assertFalse(Notification.objects.exists())
+
+    @patch("wishlist.webhook_delivery.requests.post")
+    def test_webhook_signs_the_exact_payload_body(self, post):
+        webhook = ListWebhook.objects.create(
+            list=self.user_list,
+            url="https://hooks.example/events",
+            secret="test-secret",
+            events=["item_added"],
+            created_by=self.user,
+        )
+        response = Mock()
+        response.status_code = 204
+        response.raise_for_status.return_value = None
+        post.return_value = response
+        payload = {"event": "item_added", "list_uuid": str(self.user_list.uuid)}
+
+        deliver_list_webhook(webhook, payload)
+
+        body = post.call_args.kwargs["data"]
+        signature = post.call_args.kwargs["headers"]["X-OpenWishlist-Signature"]
+        expected = hmac.new(b"test-secret", body, hashlib.sha256).hexdigest()
+        self.assertEqual(signature, f"sha256={expected}")
 
 
 class ProductUrlValidationTests(TestCase):
     def test_rejects_loopback_product_urls(self):
         with self.assertRaises(ArticleFetchError):
             ArticleFetcher._validate_public_url("http://127.0.0.1/product")
+
+
+class ListWebhookAdminApiTests(TestCase):
+    def setUp(self):
+        self.admin = CustomUser.objects.create_superuser(
+            username="webhook-admin",
+            name="Webhook Admin",
+            password="StrongPassword!123",
+        )
+        self.user_list = List.objects.create(name="Webhook list")
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+
+    def test_webhook_secret_is_only_returned_when_created(self):
+        response = self.client.post(
+            f"/api/admin/lists/{self.user_list.uuid}/webhooks/",
+            {
+                "url": "https://hooks.example/events",
+                "events": ["item_added"],
+                "enabled": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data["secret"])
+        listed = self.client.get(f"/api/admin/lists/{self.user_list.uuid}/webhooks/")
+        self.assertEqual(listed.status_code, 200)
+        self.assertNotIn("secret", listed.data[0])
 
 
 class SearXNGTlsTests(TestCase):
