@@ -1,7 +1,16 @@
+import base64
+import binascii
+
 from django.contrib.auth import password_validation
 from rest_framework import serializers
 
-from .models import CustomUser, InstanceSettings, Notification
+from .models import (
+    CustomUser,
+    InstanceSettings,
+    Notification,
+    NotificationPreference,
+    PushSubscription,
+)
 from .oidc import changes_break_glass_username
 from .services import create_user_list
 
@@ -25,6 +34,45 @@ class NotificationSerializer(serializers.ModelSerializer):
         model = Notification
         fields = ('uuid', 'kind', 'title', 'message', 'link', 'metadata', 'read', 'created_at')
         read_only_fields = fields
+
+
+class NotificationPreferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationPreference
+        fields = ("enabled_sources", "push_enabled")
+
+
+class PushSubscriptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PushSubscription
+        fields = ("uuid", "endpoint", "created_at")
+        read_only_fields = fields
+
+
+class PushSubscriptionCreateSerializer(serializers.Serializer):
+    endpoint = serializers.URLField(max_length=2048)
+    p256dh = serializers.CharField(max_length=255)
+    auth = serializers.CharField(max_length=255)
+
+    def validate(self, attrs):
+        expected_lengths = {"p256dh": 65, "auth": 16}
+        errors = {}
+        for field, expected_length in expected_lengths.items():
+            value = attrs[field]
+            try:
+                decoded = base64.b64decode(
+                    value + "=" * (-len(value) % 4),
+                    altchars=b"-_",
+                    validate=True,
+                )
+            except (binascii.Error, ValueError):
+                errors[field] = "Provide a valid base64url-encoded push key."
+                continue
+            if len(decoded) != expected_length:
+                errors[field] = "Provide a valid push key."
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class AdminUserSerializer(serializers.ModelSerializer):

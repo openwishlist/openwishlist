@@ -1,25 +1,43 @@
+import base64
+import ipaddress
 import os
+import socket
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
+from urllib.parse import urlsplit
 
+from cryptography.hazmat.primitives import serialization
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
+from py_vapid import Vapid
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from wishlist.serializers import ListSerializer
 
-from .models import CustomUser, InstanceSettings, Notification, UserAPIKey
+from .models import (
+    CustomUser,
+    InstanceNotificationSettings,
+    InstanceSettings,
+    Notification,
+    NotificationPreference,
+    PushSubscription,
+    UserAPIKey,
+)
+from .notification_types import NOTIFICATION_EVENT_LABELS
 from .oidc import local_login_allowed, oidc_enabled
 from .serializers import (
     AdminUserSerializer,
     CredentialResetSerializer,
+    NotificationPreferenceSerializer,
     NotificationSerializer,
+    PushSubscriptionCreateSerializer,
+    PushSubscriptionSerializer,
     SignupSerializer,
     UserSerializer,
 )
@@ -241,6 +259,201 @@ class NotificationDetailView(APIView):
         notification.read = True
         notification.save(update_fields=("read",))
         return Response(NotificationSerializer(notification).data)
+
+
+def notification_sources_response(enabled_sources):
+    return [
+        {"id": source, "label": NOTIFICATION_EVENT_LABELS[source]}
+        for source in enabled_sources
+        if source in NOTIFICATION_EVENT_LABELS
+    ]
+
+
+class NotificationPreferencesView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request):
+        preference, _ = NotificationPreference.objects.get_or_create(user=request.user)
+        settings_row = InstanceNotificationSettings.get_solo()
+        return Response({
+            **NotificationPreferenceSerializer(preference).data,
+            "available_sources": notification_sources_response(settings_row.enabled_sources),
+            "push_configured": bool(settings_row.vapid_public_key and settings_row.vapid_private_key),
+        })
+
+    def patch(self, request):
+        preference, _ = NotificationPreference.objects.get_or_create(user=request.user)
+        settings_row = InstanceNotificationSettings.get_solo()
+        payload = request.data.copy()
+        if "enabled_sources" in payload:
+            requested_sources = payload["enabled_sources"]
+            if (
+                not isinstance(requested_sources, list)
+                or not all(isinstance(source, str) for source in requested_sources)
+                or len(requested_sources) != len(set(requested_sources))
+                or not set(requested_sources).issubset(settings_row.enabled_sources)
+            ):
+                return Response(
+                    {"enabled_sources": "Choose only notification sources enabled for this instance."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if "push_enabled" in payload and not isinstance(payload["push_enabled"], bool):
+            return Response({"push_enabled": "Provide a boolean value."}, status=status.HTTP_400_BAD_REQUEST)
+        if payload.get("push_enabled") and not (
+            settings_row.vapid_public_key and settings_row.vapid_private_key
+        ):
+            return Response(
+                {"push_enabled": "Push notifications are not configured by the instance administrator."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = NotificationPreferenceSerializer(preference, data=payload, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({
+            **serializer.data,
+            "available_sources": notification_sources_response(settings_row.enabled_sources),
+            "push_configured": bool(settings_row.vapid_public_key and settings_row.vapid_private_key),
+        })
+
+
+class PushConfigView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request):
+        settings_row = InstanceNotificationSettings.get_solo()
+        return Response({
+            "public_key": settings_row.vapid_public_key,
+            "configured": bool(settings_row.vapid_public_key and settings_row.vapid_private_key),
+        })
+
+
+def valid_push_endpoint(endpoint):
+    parsed = urlsplit(endpoint)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return False
+    hostname = parsed.hostname.rstrip(".").lower()
+    if hostname == "localhost" or hostname.endswith((".localhost", ".local", ".internal")):
+        return False
+    try:
+        port = parsed.port or 443
+    except ValueError:
+        return False
+    try:
+        addresses = {ipaddress.ip_address(hostname)}
+    except ValueError:
+        try:
+            addresses = {
+                ipaddress.ip_address(result[4][0])
+                for result in socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            }
+        except (OSError, ValueError):
+            return False
+    return bool(addresses) and all(address.is_global for address in addresses)
+
+
+class PushSubscriptionListView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request):
+        subscriptions = PushSubscription.objects.filter(user=request.user).order_by("created_at")
+        return Response(PushSubscriptionSerializer(subscriptions, many=True).data)
+
+    def post(self, request):
+        serializer = PushSubscriptionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        endpoint = serializer.validated_data["endpoint"]
+        if not valid_push_endpoint(endpoint):
+            return Response(
+                {"endpoint": "Push service endpoints must use HTTPS and resolve to a public address."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        existing = PushSubscription.objects.filter(endpoint=endpoint).first()
+        if existing and existing.user_id != request.user.pk:
+            return Response({"endpoint": "This push endpoint belongs to another account."}, status=status.HTTP_403_FORBIDDEN)
+        subscription, _ = PushSubscription.objects.update_or_create(
+            endpoint=endpoint,
+            defaults={
+                "user": request.user,
+                "p256dh": serializer.validated_data["p256dh"],
+                "auth": serializer.validated_data["auth"],
+            },
+        )
+        return Response(PushSubscriptionSerializer(subscription).data, status=status.HTTP_201_CREATED)
+
+
+class PushSubscriptionDetailView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def delete(self, request, subscription_uuid):
+        subscription = get_object_or_404(
+            PushSubscription,
+            user=request.user,
+            uuid=subscription_uuid,
+        )
+        subscription.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InstanceNotificationSettingsView(APIView):
+    permission_classes = (permissions.IsAdminUser,)
+
+    def get(self, request):
+        settings_row = InstanceNotificationSettings.get_solo()
+        return Response({
+            "enabled_sources": settings_row.enabled_sources,
+            "available_sources": notification_sources_response(NOTIFICATION_EVENT_LABELS),
+            "vapid_configured": bool(settings_row.vapid_public_key and settings_row.vapid_private_key),
+            "vapid_public_key": settings_row.vapid_public_key,
+            "vapid_subject": settings_row.vapid_subject,
+        })
+
+    def patch(self, request):
+        settings_row = InstanceNotificationSettings.get_solo()
+        if "enabled_sources" in request.data:
+            sources = request.data["enabled_sources"]
+            if (
+                not isinstance(sources, list)
+                or not all(isinstance(source, str) for source in sources)
+                or len(sources) != len(set(sources))
+                or not set(sources).issubset(NOTIFICATION_EVENT_LABELS)
+            ):
+                return Response({"enabled_sources": "Choose valid notification sources."}, status=status.HTTP_400_BAD_REQUEST)
+            settings_row.enabled_sources = sources
+        if "vapid_subject" in request.data:
+            subject = str(request.data["vapid_subject"]).strip()
+            if not (
+                (subject.startswith("mailto:") and "@" in subject[7:])
+                or (subject.startswith("https://") and bool(urlsplit(subject).hostname))
+            ):
+                return Response(
+                    {"vapid_subject": "Use a mailto: address or an HTTPS URL."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            settings_row.vapid_subject = subject
+        settings_row.save(update_fields=("enabled_sources", "vapid_subject"))
+        return self.get(request)
+
+
+class GenerateVapidKeysView(APIView):
+    permission_classes = (permissions.IsAdminUser,)
+
+    def post(self, request):
+        settings_row = InstanceNotificationSettings.get_solo()
+        key_pair = Vapid()
+        key_pair.generate_keys()
+        private_der = key_pair.private_key.private_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        public_point = key_pair.public_key.public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint,
+        )
+        settings_row.vapid_private_key = base64.urlsafe_b64encode(private_der).decode("ascii").rstrip("=")
+        settings_row.vapid_public_key = base64.urlsafe_b64encode(public_point).decode("ascii").rstrip("=")
+        settings_row.save(update_fields=("vapid_private_key", "vapid_public_key"))
+        return Response({"configured": True, "public_key": settings_row.vapid_public_key})
 
 
 class APIKeyListView(APIView):
