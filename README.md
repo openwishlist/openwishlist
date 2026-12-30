@@ -40,4 +40,8 @@ See the project documentation and [contribution guide](CONTRIBUTING.md) to run O
 
 Set `SEARXNG_INSTANCE_URL` to an instance reachable by the backend to enable product-name search. Product links can be added without this setting.
 
-To check tracked products, schedule `python manage.py track_list_items` in the backend environment (for example, hourly with your host's scheduler). The command records price or availability changes and creates in-app notifications for list members. Webhooks and PWA notifications are not included yet.
+To check tracked products, schedule `python manage.py track_list_items` in the backend environment (for example, hourly with your host's scheduler). The command records price or availability changes and creates notifications for list members.
+
+Administrators can enable notification event sources, set the VAPID contact, and generate Web Push keys under **Settings → Admin settings → Notifications**. Users choose their event preferences and enable push notifications for each browser under **Settings → User settings → Notification preferences**. Push delivery requires a secure origin (HTTPS, except localhost) and browser notification permission.
+
+Administrators can also configure signed webhooks per list from the same notification settings section. Each webhook has independent event filters; its HMAC secret is shown only when created. Requests include the event name in `X-OpenWishlist-Event` and a SHA-256 HMAC in `X-OpenWishlist-Signature`.

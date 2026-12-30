@@ -16,6 +16,7 @@ import {
 import { useNavigate } from "react-router"
 import { createAPIKey, getAPIKeys, renameAPIKey, revokeAPIKey, type APIKey } from "@/utils/api/settings"
 import { Switch } from "@/components/ui/switch"
+import { UserNotificationSettingsPanel } from "./NotificationSettings"
 
 type ThemeOption = "light" | "dark" | "system"
 
@@ -177,6 +178,7 @@ export default function UserSettings() {
 
   return (
     <div className="flex flex-col gap-6">
+      <UserNotificationSettingsPanel />
       <section className="border-b pb-7">
         <div className="flex items-center justify-between">
           <div className="mb-5">

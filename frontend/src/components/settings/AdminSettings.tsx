@@ -20,6 +20,7 @@ import { Button } from "../ui/button"
 import { getAuthErrorMessage } from "@/utils/api/auth-errors"
 import { Switch } from "../ui/switch"
 import { MarkdownContent } from "@/components/ui/markdown-content"
+import { AdminNotificationSettingsPanel } from "./NotificationSettings"
 
 type UserForm = {
   username: string
@@ -251,6 +252,8 @@ export default function AdminSettings() {
           </div>
         )}
       </section>
+
+      <AdminNotificationSettingsPanel />
 
       <section className="flex items-center justify-between gap-4 border-b pb-7">
         <div>
