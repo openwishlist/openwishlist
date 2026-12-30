@@ -3,6 +3,10 @@ import uuid
 from django.db import models
 
 
+def empty_webhook_events():
+    return []
+
+
 class List(models.Model):
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=120)
@@ -90,3 +94,26 @@ class ListItemHistory(models.Model):
 
     def __str__(self):
         return f"{self.item}: {self.recorded_at}"
+
+
+class ListWebhook(models.Model):
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    list = models.ForeignKey(List, on_delete=models.CASCADE, related_name="webhooks")
+    url = models.URLField(max_length=2048)
+    secret = models.CharField(max_length=128)
+    events = models.JSONField(default=empty_webhook_events)
+    enabled = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        "account_auth.CustomUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="created_list_webhooks",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+    def __str__(self):
+        return f"{self.list}: {self.url}"

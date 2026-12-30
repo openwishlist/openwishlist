@@ -5,6 +5,8 @@ from django.db import models
 from django.db.models import Q
 from rest_framework_api_key.models import AbstractAPIKey
 
+from .notification_types import default_notification_events
+
 
 class CustomUserManager(UserManager):
     @classmethod
@@ -96,3 +98,36 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.user})"
+
+
+class InstanceNotificationSettings(models.Model):
+    enabled_sources = models.JSONField(default=default_notification_events)
+    vapid_public_key = models.TextField(blank=True)
+    vapid_private_key = models.TextField(blank=True)
+    vapid_subject = models.CharField(max_length=255, default="mailto:admin@localhost")
+
+    @classmethod
+    def get_solo(cls):
+        settings, _ = cls.objects.get_or_create(pk=1)
+        return settings
+
+
+class NotificationPreference(models.Model):
+    user = models.OneToOneField(
+        CustomUser,
+        on_delete=models.CASCADE,
+        related_name="notification_preference",
+    )
+    enabled_sources = models.JSONField(default=default_notification_events)
+    push_enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class PushSubscription(models.Model):
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name="push_subscriptions")
+    endpoint = models.URLField(max_length=2048, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
