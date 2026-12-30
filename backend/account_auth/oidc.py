@@ -27,7 +27,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
 from .models import CustomUser, OIDCIdentity
-from .services import create_user_wishlist
+from .services import create_user_list
 
 logger = logging.getLogger(__name__)
 
@@ -434,7 +434,7 @@ class OIDCBackend(OIDCAuthenticationBackend):
         user.save()
         # With group sync, apply_group_claims creates it only if the user ends up in no wishlist.
         if not settings.OIDC_GROUP_SYNC:
-            create_user_wishlist(user)
+            create_user_list(user)
         return user
 
     def update_user(self, user, claims):

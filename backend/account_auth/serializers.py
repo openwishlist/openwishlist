@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from .models import CustomUser, InstanceSettings, Notification
 from .oidc import changes_break_glass_username
-from .services import create_user_wishlist
+from .services import create_user_list
 
 BREAK_GLASS_RENAME_ERROR = 'This username is a break-glass login (LOCAL_LOGIN_USERS) and cannot be changed.'
 
@@ -78,7 +78,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
             user.save(update_fields=['email'])
         user.require_reset = True
         user.save(update_fields=['require_reset'])
-        create_user_wishlist(user)
+        create_user_list(user)
         return user
 
     def update(self, instance, validated_data):
@@ -124,7 +124,7 @@ class SignupSerializer(serializers.ModelSerializer):
             user.email = None
             user.save(update_fields=['email'])
 
-        create_user_wishlist(user)
+        create_user_list(user)
         return user
 
 

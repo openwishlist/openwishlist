@@ -12,7 +12,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from wishlist.serializers import WishlistSerializer
+from wishlist.serializers import ListSerializer
 
 from .models import CustomUser, InstanceSettings, Notification, UserAPIKey
 from .oidc import local_login_allowed, oidc_enabled
@@ -211,10 +211,10 @@ class SidebarView(APIView):
             except PackageNotFoundError:
                 app_version = '0.1.0'
 
-        wishlists = request.user.wishlists.all().order_by('name')
+        user_lists = request.user.lists.all().order_by('name')
         return Response({
             'user': {'name': request.user.name},
-            'wishlists': WishlistSerializer(wishlists, many=True).data,
+            'lists': ListSerializer(user_lists, many=True).data,
             'version': app_version,
         })
 

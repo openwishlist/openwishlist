@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from account_auth.models import CustomUser
-from account_auth.services import create_user_wishlist
+from account_auth.services import create_user_list
 
 
 def env_flag(name, default=True):
@@ -44,6 +44,6 @@ class Command(BaseCommand):
                 name=username,
                 require_reset=True,
             )
-            create_user_wishlist(user)
+            create_user_list(user)
 
         self.stdout.write(self.style.SUCCESS(f'Created initial administrator "{user.username}".'))

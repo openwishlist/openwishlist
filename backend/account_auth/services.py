@@ -1,16 +1,16 @@
-from wishlist.models import Wishlist, WishlistMembership
+from wishlist.models import List, ListMembership
 
 from .models import Notification
 
 
-def create_user_wishlist(user):
-    wishlist = Wishlist.objects.create(name=f"{user.username}'s Wishlist")
-    WishlistMembership.objects.create(
-        wishlist=wishlist,
+def create_user_list(user):
+    user_list = List.objects.create(name=f"{user.username}'s List")
+    ListMembership.objects.create(
+        list=user_list,
         user=user,
-        role=WishlistMembership.Role.OWNER,
+        role=ListMembership.Role.OWNER,
     )
-    return wishlist
+    return user_list
 
 
 def create_notification(user, *, kind, title, message="", link="", metadata=None, source_key=""):

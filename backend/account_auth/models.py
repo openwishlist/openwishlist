@@ -23,11 +23,11 @@ class CustomUser(AbstractUser):
     password = models.CharField(max_length=300)
     name = models.CharField(max_length=35)
     require_reset = models.BooleanField(default=False) # For example used for init admin account
-    wishlists = models.ManyToManyField(
-        'wishlist.Wishlist',
+    lists = models.ManyToManyField(
+        'wishlist.List',
         blank=True,
         related_name='users',
-        through='wishlist.WishlistMembership',
+        through='wishlist.ListMembership',
     )
     last_login = models.DateTimeField(null=True, blank=True)
     is_superuser = models.BooleanField(default=False)
