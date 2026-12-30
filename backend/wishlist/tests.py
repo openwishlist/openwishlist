@@ -1,11 +1,12 @@
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.test import TestCase
 from rest_framework.test import APIClient
 
 from account_auth.models import CustomUser, Notification
 from article_fetching.main import Article, ArticleFetchError, ArticleFetcher
+from web_search.main import WebSearch
 
 from .models import List, ListItem, ListItemHistory, ListMembership
 from .tracking import update_item_snapshot
@@ -148,3 +149,21 @@ class ProductUrlValidationTests(TestCase):
     def test_rejects_loopback_product_urls(self):
         with self.assertRaises(ArticleFetchError):
             ArticleFetcher._validate_public_url("http://127.0.0.1/product")
+
+
+class SearXNGTlsTests(TestCase):
+    @patch.dict("os.environ", {"SEARXNG_INSTANCE_URL": "https://searxng.example"})
+    @patch("web_search.main.requests.get")
+    def test_search_does_not_verify_searxng_tls_certificates(self, get):
+        response = Mock()
+        response.json.return_value = {"results": []}
+        get.return_value = response
+
+        self.assertEqual(WebSearch().search_products("buy tablet"), [])
+
+        get.assert_called_once_with(
+            "https://searxng.example/search",
+            params={"q": "buy tablet", "format": "json"},
+            timeout=15,
+            verify=False,
+        )

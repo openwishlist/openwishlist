@@ -27,6 +27,7 @@ class WebSearch:
             f"{searxng_instance_url.rstrip('/')}/search",
             params={"q": query, "format": "json"},
             timeout=15,
+            verify=False,
         )
         response.raise_for_status()
 
