@@ -1,4 +1,4 @@
-import { StrictMode, useEffect } from "react"
+import { StrictMode, Suspense, lazy, useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router"
 import "./index.css"
@@ -13,6 +13,8 @@ import LoginPage from "@/routes/auth/Login"
 import SignupPage from "@/routes/auth/Signup"
 import ResetCredentialsPage from "@/routes/auth/ResetCredentials"
 import SettingsPage from "@/routes/Settings"
+
+const ListItemDetail = lazy(() => import("@/routes/ListItemDetail"))
 
 function ThemeSync() {
   useEffect(() => {
@@ -32,7 +34,9 @@ const router = createBrowserRouter([
     children: [{ element: <AppLayout />, children: [
       { index: true, element: <Navigate to="dashboard" replace /> },
       { path: "dashboard", element: <Start /> },
-      { path: "wishlists", element: <Dashboard /> },
+      { path: "lists/:listUuid/items/:itemUuid", element: <Suspense fallback={null}><ListItemDetail /></Suspense> },
+      { path: "lists", element: <Dashboard /> },
+      { path: "wishlists", element: <Navigate to="/app/lists" replace /> },
       { path: "settings", element: <SettingsPage /> },
     ] }],
   },

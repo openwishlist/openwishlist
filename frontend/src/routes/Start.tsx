@@ -1,28 +1,30 @@
 import { ArrowRight, ListChecks, Settings2 } from "lucide-react"
 import { Link } from "react-router"
+import { useTranslation } from "react-i18next"
 import BaseScreen from "@/layouts/BaseScreen"
 
-const destinations = [
-  {
-    title: "Wishlists",
-    description: "Collect ideas, add details, and keep track of what you want next.",
-    href: "/app/wishlists",
-    icon: ListChecks,
-  },
-  {
-    title: "Settings",
-    description: "Manage your account, preferences, and instance administration.",
-    href: "/app/settings",
-    icon: Settings2,
-  },
-]
-
 export default function Start() {
+  const { t } = useTranslation()
+  const destinations = [
+    {
+      title: t("start.listsTitle"),
+      description: t("start.listsDescription"),
+      href: "/app/lists",
+      icon: ListChecks,
+    },
+    {
+      title: t("start.settingsTitle"),
+      description: t("start.settingsDescription"),
+      href: "/app/settings",
+      icon: Settings2,
+    },
+  ]
+
   return (
     <BaseScreen
-      eyebrow="Your space"
-      title="Start"
-      description="A calm place to begin planning what comes next."
+      eyebrow={t("start.eyebrow")}
+      title={t("start.title")}
+      description={t("start.description")}
     >
       <div className="grid gap-4 md:grid-cols-2">
         {destinations.map((destination) => {

@@ -1,6 +1,6 @@
 
 import { fetchData } from "./base"
-export type WishlistSummary = {
+export type ListSummary = {
 	uuid: string
 	name: string
 	description: string
@@ -11,7 +11,7 @@ export type WishlistSummary = {
 
 export type SidebarData = {
 	user: { name: string }
-	wishlists: WishlistSummary[]
+	lists: ListSummary[]
 	version: string
 }
 
