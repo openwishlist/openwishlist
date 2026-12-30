@@ -2,11 +2,11 @@ import { type VitePWAOptions } from 'vite-plugin-pwa';
 
 export const pwaConfig: Partial<VitePWAOptions> = {
   registerType: 'autoUpdate',
-  workbox: {
+  strategies: 'injectManifest',
+  srcDir: 'src',
+  filename: 'sw.ts',
+  injectManifest: {
     globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-    // Without this the service worker answers navigations to the backend, such as the OIDC
-    // callback, with index.html, and the request never reaches the server.
-    navigateFallbackDenylist: [/^\/api\//, /^\/media\//],
   },
   manifest: {
     name: 'OpenWishlist',
